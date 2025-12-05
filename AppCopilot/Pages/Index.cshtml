@@ -1,0 +1,168 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Inicio";
+}
+
+<div class="container py-4">
+    <h1 class="mb-3">Consulta de Monto y Fecha de Vencimiento</h1>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="row g-2 align-items-center">
+                <div class="col-auto">
+                    <label for="input-cliente-id" class="col-form-label">Id Cliente</label>
+                </div>
+                <div class="col-auto">
+                    <input id="input-cliente-id" type="number" class="form-control" min="1" placeholder="Introduce Id" />
+                </div>
+                <div class="col-auto">
+                    <button id="btnBuscar" class="btn btn-primary">Buscar</button>
+                </div>
+                <div class="col-auto">
+                    <a id="linkDetalle" class="btn btn-outline-secondary disabled" href="#" role="button" aria-disabled="true">Abrir Detalle</a>
+                </div>
+            </div>
+            <small class="form-text text-muted mt-2">La información se puede actualizar automáticamente cada 10 minutos.</small>
+        </div>
+    </div>
+
+    <div id="resultado">
+        <div class="alert alert-secondary">Introduce un Id y pulsa <strong>Buscar</strong>.</div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const input = document.getElementById('input-cliente-id');
+    const btnBuscar = document.getElementById('btnBuscar');
+    const resultado = document.getElementById('resultado');
+    const linkDetalle = document.getElementById('linkDetalle');
+
+    let currentId = null;
+    let pollHandle = null;
+    const POLL_INTERVAL_MS = 600000; // 10 minutos
+
+    function formatearMoneda(value) {
+        return new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(value);
+    }
+
+    function formatearFechaIsoA_DDMMYYYY(iso) {
+        const d = new Date(iso);
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const yyyy = d.getFullYear();
+        return `${dd}/${mm}/${yyyy}`;
+    }
+
+    function calcularMensaje(fechaIso) {
+        const hoy = new Date();
+        const fecha = new Date(fechaIso);
+        // Normalizar sin horas
+        const diffMs = fecha.setHours(0,0,0,0) - hoy.setHours(0,0,0,0);
+        const dias = Math.round(diffMs / (1000 * 60 * 60 * 24));
+        if (dias < 0) return `Cuenta vencida desde ${formatearFechaIsoA_DDMMYYYY(fechaIso)}`;
+        if (dias === 0) return `Vence hoy (${formatearFechaIsoA_DDMMYYYY(fechaIso)})`;
+        if (dias <= 3) return `Vence en ${dias} día(s): ${formatearFechaIsoA_DDMMYYYY(fechaIso)}`;
+        return `Pendiente. Fecha de vencimiento: ${formatearFechaIsoA_DDMMYYYY(fechaIso)}`;
+    }
+
+    function claseSegunDias(fechaIso) {
+        const hoy = new Date();
+        const fecha = new Date(fechaIso);
+        const diffMs = fecha.setHours(0,0,0,0) - hoy.setHours(0,0,0,0);
+        const dias = Math.round(diffMs / (1000 * 60 * 60 * 24));
+        if (dias < 0) return 'alert alert-danger';
+        if (dias <= 3) return 'alert alert-warning';
+        return 'alert alert-info';
+    }
+
+    function mostrarError(texto) {
+        resultado.innerHTML = `<div class="alert alert-warning">${texto}</div>`;
+        linkDetalle.classList.add('disabled');
+        linkDetalle.setAttribute('aria-disabled','true');
+        linkDetalle.href = '#';
+    }
+
+    function mostrarCarga() {
+        resultado.innerHTML = `<div class="spinner-border text-secondary" role="status"><span class="visually-hidden">Cargando...</span></div> Cargando...`;
+    }
+
+    function mostrarCliente(data) {
+        const html = `
+            <div class="card">
+                <div class="card-body">
+                    <h5 class="card-title">${escapeHtml(data.nombre)}</h5>
+                    <p class="card-text"><strong>Id:</strong> ${data.id}</p>
+                    <p class="card-text"><strong>Monto pendiente:</strong> <span id="monto">${formatearMoneda(data.montoPendiente)}</span></p>
+                    <p class="card-text"><strong>Fecha de vencimiento:</strong> <span id="fecha">${formatearFechaIsoA_DDMMYYYY(data.fechaVencimiento)}</span></p>
+                    <div id="mensaje" class="${claseSegunDias(data.fechaVencimiento)}">${calcularMensaje(data.fechaVencimiento)}</div>
+                </div>
+            </div>`;
+        resultado.innerHTML = html;
+
+        linkDetalle.classList.remove('disabled');
+        linkDetalle.removeAttribute('aria-disabled');
+        linkDetalle.href = `/Clientes/Detalle?id=${encodeURIComponent(data.id)}`;
+    }
+
+    function escapeHtml(s) {
+        if (!s) return '';
+        return s.replace(/[&<>"'`=\/]/g, function (ch) {
+            return ({
+                '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','/':'&#x2F;','`':'&#x60;','=':'&#x3D;'
+            })[ch];
+        });
+    }
+
+    async function fetchCliente(id) {
+        try {
+            mostrarCarga();
+            const res = await fetch(`/api/clientes/${id}`, { cache: 'no-store' });
+            if (res.status === 404) {
+                mostrarError('No se encontró información asociada');
+                return null;
+            }
+            if (!res.ok) {
+                mostrarError('Error en el servidor. Inténtelo más tarde.');
+                return null;
+            }
+            const data = await res.json();
+            mostrarCliente(data);
+            return data;
+        } catch (e) {
+            mostrarError('Error en el servidor. Inténtelo más tarde.');
+            return null;
+        }
+    }
+
+    function iniciarPolling(id) {
+        if (pollHandle) clearInterval(pollHandle);
+        pollHandle = setInterval(() => {
+            fetchCliente(id);
+        }, POLL_INTERVAL_MS);
+    }
+
+    btnBuscar.addEventListener('click', async (e) => {
+        e.preventDefault();
+        const id = parseInt(input.value, 10);
+        if (!id || id <= 0) {
+            mostrarError('Introduce un Id de cliente válido.');
+            return;
+        }
+        currentId = id;
+        const data = await fetchCliente(id);
+        if (data) iniciarPolling(id);
+    });
+
+    // Buscar con Enter
+    input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+            ev.preventDefault();
+            btnBuscar.click();
+        }
+    });
+})();
+</script>
+}
